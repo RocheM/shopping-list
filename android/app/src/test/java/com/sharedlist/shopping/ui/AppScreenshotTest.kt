@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
@@ -278,6 +279,9 @@ class AppScreenshotTest {
 
             compose.onNode(hasSetTextAction()).performTextInput("mil")
             waitFor("suggestions") { shows("Mild cheddar") }
+            // Typing also filters the list down to what matches.
+            waitFor("list filtered") { shows("2 items on the list match") && !shows("Bananas") }
+            assertTrue(shows("Milk") && shows("Oat milk"))
             shot("3-suggestions")
 
             compose.onNodeWithText("Mild cheddar").performClick()
@@ -288,7 +292,9 @@ class AppScreenshotTest {
 
             // A brand-new item keeps autocompleting after it's ticked off and cleared.
             compose.onNode(hasSetTextAction()).performTextInput("dragon fruit")
+            waitFor("not on the list yet") { shows("\"dragon fruit\" isn't on the list") }
             compose.onNodeWithContentDescription("Add").performClick()
+            waitFor("full list back after adding") { shows("Bananas") }
             waitFor("added") { serverHas { it.item == "Dragon fruit" } } // tidied from "dragon fruit"
             compose.waitForIdle()
             compose.onNodeWithTag("list").performScrollToNode(hasText("Dragon fruit"))
@@ -334,6 +340,12 @@ class AppScreenshotTest {
             waitFor("put back by swipe") { serverHas { it.item == "Spinach" && !it.done } }
             // Spinach's id is "4": swiping right must never delete.
             assertTrue(synchronized(lock) { calls.none { it.startsWith("delete_item") && it.contains("\"p_id\":\"4\"") } })
+
+            // Typing something already on the list says so (adding would update it, not duplicate it).
+            compose.onNode(hasSetTextAction()).performTextInput("milk")
+            waitFor("already on the list") { shows("Milk is already on the list") }
+            compose.onNode(hasSetTextAction()).performTextClearance()
+            waitFor("search cleared") { shows("Eggs") }
 
             // Long-press to edit in a bottom sheet; the + button steps the quantity.
             compose.onNodeWithTag("list").performScrollToNode(hasText("Milk"))

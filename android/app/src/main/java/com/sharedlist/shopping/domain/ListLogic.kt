@@ -213,3 +213,10 @@ fun knownCategories(items: List<ShoppingItem>, catalog: List<CatalogEntry>): Lis
         .filter { it.isNotBlank() }
         .distinctBy { it.lowercase() }
         .sortedBy { it.lowercase() }
+
+/**
+ * Whether [item] matches a search typed in the add bar. [query] is already normalised with
+ * [normalizeName]; it matches anywhere in the item's name or notes ("mil" finds Milk, Oat milk).
+ */
+fun matchesQuery(item: ShoppingItem, query: String): Boolean =
+    query.isEmpty() || normalizeName(item.item).contains(query) || normalizeName(item.notes).contains(query)

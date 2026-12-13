@@ -54,6 +54,10 @@ phone the moment they're made.
 - Type `2 milk`, `milk x2` or `500g flour` and the quantity is parsed out. The keyboard stays up
   so you can add several things in a row, and the item you just added scrolls into view and
   briefly lights up (also when it merged into something already on the list).
+- **The add bar is also search.** As you type, the list filters to matching items (by name or
+  notes, including ones in the basket) and a line at the top says whether it's *already on the
+  list*, *in the basket* or *not on the list yet*. Press + to add it, or clear the text to get
+  the whole list back.
 - It **works offline:** changes are queued on the phone, shown immediately, and sent when the
   signal comes back (useful in the back of a supermarket). Retries are safe because every change
   carries an id and the database ignores repeats.

@@ -167,4 +167,15 @@ class ListLogicTest {
         assertEquals(listOf("Apples", "Zucchini"), groups[1].second.map { it.item })
         assertEquals(listOf("5"), done.map { it.id })
     }
+
+    @Test
+    fun `search matches names and notes, ignoring case and spacing`() {
+        val milk = ShoppingItem(id = "1", item = "Oat milk")
+        val chickpeas = ShoppingItem(id = "2", item = "Chickpeas", notes = "for Friday's curry")
+        assertTrue(matchesQuery(milk, normalizeName("MIL")))
+        assertTrue(matchesQuery(milk, normalizeName("oat  milk")))
+        assertTrue(matchesQuery(chickpeas, normalizeName("curry")))
+        assertTrue(!matchesQuery(milk, normalizeName("curry")))
+        assertTrue(matchesQuery(milk, "")) // no search shows everything
+    }
 }

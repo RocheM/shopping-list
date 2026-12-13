@@ -113,6 +113,7 @@ import com.sharedlist.shopping.data.ShoppingItem
 import com.sharedlist.shopping.domain.QuickEntry
 import com.sharedlist.shopping.domain.groupForDisplay
 import com.sharedlist.shopping.domain.knownCategories
+import com.sharedlist.shopping.domain.matchesQuery
 import com.sharedlist.shopping.domain.normalizeName
 import com.sharedlist.shopping.domain.parseQuickEntry
 import com.sharedlist.shopping.domain.suggest
@@ -127,6 +128,9 @@ private sealed interface Entry {
 
     data class Problem(val message: String) : Entry { override val key get() = "problem" }
     data object Empty : Entry { override val key get() = "empty" }
+    data class Search(val typed: String, val matches: Int, val exact: ShoppingItem?) : Entry {
+        override val key get() = "search"
+    }
     data class AllDone(val count: Int) : Entry { override val key get() = "all-done" }
     data class Header(val title: String, val count: Int, val basket: Boolean = false) : Entry {
         override val key get() = "h-$title"
@@ -174,15 +178,28 @@ fun ShoppingScreen(state: UiState, vm: ShoppingViewModel, onOpenSettings: () -> 
     var justAdded by remember { mutableStateOf<String?>(null) }
     var highlighted by remember { mutableStateOf<String?>(null) }
 
+    // What's typed in the add bar also filters the list, so you can see what's already on it.
+    var text by rememberSaveable { mutableStateOf("") }
+    val typed = parseQuickEntry(text)?.item?.trim().orEmpty()
+    val query = normalizeName(typed)
+    val filtering = query.isNotEmpty()
+
     val visible = remember(state.items, hidden) { state.items.filterNot { it.id in hidden } }
     val categories = remember(state.items, state.catalog) { knownCategories(state.items, state.catalog) }
-    val (groups, done) = remember(visible) { groupForDisplay(visible) }
-    val toBuy = groups.sumOf { it.second.size }
+    val toBuy = visible.count { !it.done }
+    val (groups, done) = remember(visible, query) { groupForDisplay(visible.filter { matchesQuery(it, query) }) }
 
-    val entries = remember(groups, done, basketOpen, state.error) {
+    val entries = remember(groups, done, basketOpen, state.error, typed) {
         buildList {
             state.error?.let { add(Entry.Problem(it)) }
             when {
+                filtering -> add(
+                    Entry.Search(
+                        typed = typed,
+                        matches = groups.sumOf { it.second.size } + done.size,
+                        exact = (groups.flatMap { it.second } + done).firstOrNull { normalizeName(it.item) == query },
+                    ),
+                )
                 groups.isEmpty() && done.isEmpty() -> add(Entry.Empty)
                 groups.isEmpty() -> add(Entry.AllDone(done.size))
             }
@@ -192,7 +209,8 @@ fun ShoppingScreen(state: UiState, vm: ShoppingViewModel, onOpenSettings: () -> 
             }
             if (done.isNotEmpty()) {
                 add(Entry.Header("In the basket", done.size, basket = true))
-                if (basketOpen) done.forEach { add(Entry.Item(it)) }
+                // While searching, show matches in the basket too, even if it's collapsed.
+                if (basketOpen || filtering) done.forEach { add(Entry.Item(it)) }
             }
         }
     }
@@ -222,6 +240,7 @@ fun ShoppingScreen(state: UiState, vm: ShoppingViewModel, onOpenSettings: () -> 
     }
 
     val listState = rememberLazyListState()
+    LaunchedEffect(query) { if (query.isNotEmpty()) listState.scrollToItem(0) }
     val headerPx = with(LocalDensity.current) { 48.dp.roundToPx() }
     LaunchedEffect(entries, justAdded) {
         val target = justAdded ?: return@LaunchedEffect
@@ -297,6 +316,8 @@ fun ShoppingScreen(state: UiState, vm: ShoppingViewModel, onOpenSettings: () -> 
         },
         bottomBar = {
             AddBar(
+                text = text,
+                onTextChange = { text = it },
                 catalog = state.catalog,
                 items = visible,
                 onAdd = { add(it) },
@@ -322,6 +343,7 @@ fun ShoppingScreen(state: UiState, vm: ShoppingViewModel, onOpenSettings: () -> 
                             ProblemBanner(entry.message, onDismiss = vm::dismissError, onSettings = onOpenSettings)
                         }
                         Entry.Empty -> item(key = entry.key) { EmptyState() }
+                        is Entry.Search -> item(key = entry.key) { SearchStatus(entry) }
                         is Entry.AllDone -> item(key = entry.key) { AllDoneState(onClear = ::clearBasket) }
                         is Entry.Header -> stickyHeader(key = entry.key, contentType = "header") {
                             if (entry.basket) {
@@ -435,19 +457,20 @@ private fun shareList(context: Context, groups: List<Pair<String, List<ShoppingI
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AddBar(
+    text: String,
+    onTextChange: (String) -> Unit,
     catalog: List<CatalogEntry>,
     items: List<ShoppingItem>,
     onAdd: (QuickEntry) -> Unit,
     onAddDetailed: (ItemDraft) -> Unit,
     onForget: (CatalogEntry) -> Unit,
 ) {
-    var text by rememberSaveable { mutableStateOf("") }
     val parsed = parseQuickEntry(text)
     val suggestions = remember(text, catalog, items) { suggest(parsed?.item.orEmpty(), catalog, items) }
 
     fun submit() {
         parsed?.let(onAdd)
-        text = ""
+        onTextChange("")
     }
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -477,7 +500,7 @@ private fun AddBar(
                         SuggestionChip(
                             name = entry.item,
                             quantity = qty,
-                            onClick = { onAdd(QuickEntry(entry.item, qty)); text = "" },
+                            onClick = { onAdd(QuickEntry(entry.item, qty)); onTextChange("") },
                             onLongClick = { onForget(entry) },
                             modifier = Modifier.animateItem(),
                         )
@@ -487,8 +510,8 @@ private fun AddBar(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp)) {
                 TextField(
                     value = text,
-                    onValueChange = { text = it },
-                    placeholder = { Text("Add an item, e.g. 2 milk") },
+                    onValueChange = onTextChange,
+                    placeholder = { Text("Add or search, e.g. 2 milk") },
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
                     colors = TextFieldDefaults.colors(
@@ -516,7 +539,7 @@ private fun AddBar(
                                         category = known?.category.orEmpty(),
                                     ),
                                 )
-                                text = ""
+                                onTextChange("")
                             }) { Icon(Icons.Outlined.Edit, contentDescription = "Add with details") }
                         }
                     } else {
@@ -753,6 +776,26 @@ private fun ProblemBanner(message: String, onDismiss: () -> Unit, onSettings: ()
             }
         }
         TextButton(onClick = onSettings, modifier = Modifier.align(Alignment.End).padding(end = 8.dp)) { Text("Open settings") }
+    }
+}
+
+/** Above the search results: whether what's typed is already on the list. */
+@Composable
+private fun SearchStatus(search: Entry.Search) {
+    val exact = search.exact
+    val (title, detail) = when {
+        exact != null && !exact.done -> "${exact.item} is already on the list" to
+            "Adding it again updates the one that's there."
+        exact != null -> "${exact.item} is in the basket" to "Tap it below to put it back on the list."
+        search.matches == 0 -> "\"${search.typed}\" isn't on the list" to "Press + to add it."
+        search.matches == 1 -> "1 item on the list matches" to null
+        else -> "${search.matches} items on the list match" to null
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        if (detail != null) {
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
