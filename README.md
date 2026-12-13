@@ -48,7 +48,9 @@ phone the moment they're made.
 - The list is grouped by category or aisle, with quantities lined up on the right. Rows show
   notes, and who added an item only when it wasn't you.
 - **Tap** or **swipe right** to tick an item off; it moves into a collapsible *In the basket*
-  section (tap or swipe right again to put it back). **Swipe left** to delete it.
+  section (tap or swipe right again to put it back). **Swipe left** to delete it. Swipes need a
+  deliberate drag of about 40% of the row: the colour and a haptic tick show when letting go will
+  count, and a quick brush or a drag that stops short springs back.
   **Long-press** to edit it in a bottom sheet (with − / + for quantities). Deleting and clearing
   the basket can be undone from the snackbar.
 - Type `2 milk`, `milk x2` or `500g flour` and the quantity is parsed out. The keyboard stays up

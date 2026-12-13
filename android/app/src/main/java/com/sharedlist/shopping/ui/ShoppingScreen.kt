@@ -67,7 +67,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxDefaults
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -78,7 +77,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,6 +94,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -117,6 +119,7 @@ import com.sharedlist.shopping.domain.matchesQuery
 import com.sharedlist.shopping.domain.normalizeName
 import com.sharedlist.shopping.domain.parseQuickEntry
 import com.sharedlist.shopping.domain.suggest
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -593,6 +596,13 @@ private fun SuggestionChip(
     }
 }
 
+/** How far (as a fraction of the row's width) a row must be dragged before letting go ticks or deletes it. */
+internal const val SWIPE_COMMIT_FRACTION = 0.4f
+
+@OptIn(ExperimentalMaterial3Api::class)
+private fun SwipeToDismissBoxState.offsetOrZero(): Float =
+    try { requireOffset() } catch (_: IllegalStateException) { 0f }
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ItemRow(
@@ -606,9 +616,40 @@ private fun ItemRow(
 ) {
     // Deliberately not saved/restored (unlike rememberSwipeToDismissBoxState): a row brought back by
     // "Undo" must start un-swiped, not reappear swiped away and delete itself again.
+    //
+    // Resistance: by default a swipe commits after 56dp, or on any flick faster than 125dp/s however
+    // short, which makes it easy to delete something by brushing past it while scrolling. Here the
+    // row must actually be dragged SWIPE_COMMIT_FRACTION of its width; letting go short of that
+    // (fast or not) springs it back. Crossing the line is signalled by colour and a haptic tick.
     val density = LocalDensity.current
-    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
-    val swipe = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, density, positionalThreshold = threshold) }
+    val view = LocalView.current
+    var rowWidth by remember { mutableFloatStateOf(0f) }
+    val commitDistance = { rowWidth * SWIPE_COMMIT_FRACTION }
+    lateinit var swipeRef: SwipeToDismissBoxState
+    val swipe = remember {
+        SwipeToDismissBoxState(
+            SwipeToDismissBoxValue.Settled,
+            density,
+            // Called on release (with the finger's position) and again once the row has slid all the
+            // way out, so checking the distance covers both and vetoes flings that stopped short.
+            confirmValueChange = { value ->
+                value == SwipeToDismissBoxValue.Settled ||
+                    (rowWidth > 0f && abs(swipeRef.offsetOrZero()) >= commitDistance())
+            },
+            positionalThreshold = { total -> total * SWIPE_COMMIT_FRACTION },
+        ).also { swipeRef = it }
+    }
+    val armed by remember {
+        derivedStateOf { rowWidth > 0f && abs(swipe.offsetOrZero()) >= commitDistance() }
+    }
+    LaunchedEffect(armed) {
+        if (armed) {
+            view.performHapticFeedback(
+                if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                else HapticFeedbackConstants.CLOCK_TICK,
+            )
+        }
+    }
     LaunchedEffect(swipe.currentValue) {
         when (swipe.currentValue) {
             // Swipe left deletes (with Undo); the row leaves the list.
@@ -634,14 +675,19 @@ private fun ItemRow(
 
     SwipeToDismissBox(
         state = swipe,
-        modifier = modifier,
+        modifier = modifier.onSizeChanged { rowWidth = it.width.toFloat() },
         backgroundContent = {
             val deleting = swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart
-            val (container, content) = when {
+            // Muted until the drag is far enough to count, then the full colour: "let go now".
+            val (target, targetContent) = when {
+                !armed && swipe.dismissDirection != SwipeToDismissBoxValue.Settled ->
+                    MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
                 deleting -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
                 swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd -> tickColors()
                 else -> Color.Transparent to Color.Transparent
             }
+            val container by animateColorAsState(target, tween(120), label = "swipe-bg")
+            val content by animateColorAsState(targetContent, tween(120), label = "swipe-fg")
             Box(
                 Modifier
                     .fillMaxSize()

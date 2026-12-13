@@ -18,8 +18,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ApplicationProvider
@@ -158,6 +157,22 @@ class AppScreenshotTest {
             if (advanceClock) compose.mainClock.advanceTimeBy(100)
             Thread.sleep(20)
         }
+    }
+
+    /**
+     * Drags the row showing [text] sideways by [fraction] of the row's width (negative = left) over
+     * [durationMillis]. Measured against the whole row, not the text, as a finger would swipe.
+     */
+    private fun swipeRow(text: String, fraction: Float, durationMillis: Long = 250) {
+        val list = compose.onNodeWithTag("list").fetchSemanticsNode()
+        val node = compose.onNodeWithText(text).fetchSemanticsNode()
+        val rowWidth = list.size.width.toFloat()
+        val rowLeft = list.positionInRoot.x - node.positionInRoot.x // in the text node's coordinates
+        compose.onNodeWithText(text).performTouchInput {
+            val fromX = rowLeft + rowWidth * if (fraction > 0) 0.1f else 0.9f
+            swipe(Offset(fromX, centerY), Offset(fromX + fraction * rowWidth, centerY), durationMillis)
+        }
+        compose.waitForIdle()
     }
 
     private fun shows(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -315,28 +330,43 @@ class AppScreenshotTest {
 
             // Swipe to delete, then undo: nothing is sent.
             compose.onNodeWithTag("list").performScrollToNode(hasText("Bananas"))
-            compose.onNodeWithText("Bananas").performTouchInput { swipeLeft() }
+            // Resistance first: a quick flick a quarter of the way across, or a slow drag that stops
+            // short of SWIPE_COMMIT_FRACTION, springs back and does nothing.
+            val callsBefore = synchronized(lock) { calls.size }
+            swipeRow("Bananas", -0.25f, durationMillis = 40)
+            swipeRow("Bananas", -(SWIPE_COMMIT_FRACTION - 0.1f), durationMillis = 800)
+            swipeRow("Bananas", 0.25f, durationMillis = 40)
+            compose.mainClock.advanceTimeBy(1_000)
+            assertTrue(shows("Bananas") && !shows("Undo"))
+            assertTrue(serverHas { it.item == "Bananas" && !it.done })
+            assertEquals("short swipes must not send anything", callsBefore, synchronized(lock) { calls.size })
+
+            swipeRow("Bananas", -0.6f)
             waitFor("swiped away") { !shows("Bananas") && shows("Undo") }
             compose.onNodeWithText("Undo").performClick()
             waitFor("back after undo") { onScreenAfterScrolling("Bananas") }
             assertTrue(serverHas { it.item == "Bananas" })
 
             // Swipe left again and let the snackbar go: now it's deleted.
-            compose.onNodeWithText("Bananas").performTouchInput { swipeLeft() }
+            swipeRow("Bananas", -0.6f)
             waitFor("deleted", advanceClock = true) { !serverHas { it.item == "Bananas" } }
 
             // Swipe right ticks an item off (and the row stays, now in the basket); again puts it back.
             compose.onNodeWithTag("list").performScrollToNode(hasText("Spinach"))
-            compose.onNodeWithText("Spinach").performTouchInput {
-                down(centerLeft)
-                moveBy(Offset(width * 0.45f, 0f))
+            run {
+                val list = compose.onNodeWithTag("list").fetchSemanticsNode()
+                val rowLeft = list.positionInRoot.x - compose.onNodeWithText("Spinach").fetchSemanticsNode().positionInRoot.x
+                compose.onNodeWithText("Spinach").performTouchInput {
+                    down(Offset(rowLeft + list.size.width * 0.1f, centerY))
+                    moveBy(Offset(list.size.width * 0.5f, 0f))
+                }
             }
             shot("7-swipe-to-tick")
             compose.onNodeWithText("Spinach").performTouchInput { up() }
             waitFor("ticked by swipe") { serverHas { it.item == "Spinach" && it.done } }
             assertTrue(serverHas { it.item == "Spinach" })
             waitFor("in the basket") { onScreenAfterScrolling("Spinach") }
-            compose.onNodeWithText("Spinach").performTouchInput { swipeRight() }
+            swipeRow("Spinach", 0.6f)
             waitFor("put back by swipe") { serverHas { it.item == "Spinach" && !it.done } }
             // Spinach's id is "4": swiping right must never delete.
             assertTrue(synchronized(lock) { calls.none { it.startsWith("delete_item") && it.contains("\"p_id\":\"4\"") } })

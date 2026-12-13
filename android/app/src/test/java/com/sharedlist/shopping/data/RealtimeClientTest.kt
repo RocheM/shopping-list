@@ -56,7 +56,18 @@ class RealtimeClientTest {
         )
     }
 
-    @After fun tearDown() = server.shutdown()
+    @After fun tearDown() {
+        // Close the server ends of any websockets still open (a closing handshake can still be in
+        // flight when a test finishes), otherwise MockWebServer can time out waiting to shut down.
+        sockets.forEach { runCatching { it.close(1001, "test over") } }
+        try {
+            server.shutdown()
+        } catch (e: java.io.IOException) {
+            // Only cleanup: the test's assertions have already run. MockWebServer gives up after a
+            // few seconds if a connection is still winding down, which says nothing about the app.
+            if (e.message?.contains("Gave up waiting") != true) throw e
+        }
+    }
 
     private fun client(heartbeat: Long = 25_000) = defaultHttpClient().let {
         RealtimeClient(it, SessionManager(settings, SupabaseAuth(it), clock = { now }), heartbeatMillis = heartbeat, clock = { now })
